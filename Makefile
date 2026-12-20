@@ -1,9 +1,8 @@
 DEBUG = 0
 FINALPACKAGE = 1
 
-ARCHS = arm64 arm64e
+ARCHS = arm64e
 
-# Share the SDK and deployment targets with the PreferenceBundle.
 include TKSileoDescCNBuild.mk
 include $(THEOS)/makefiles/common.mk
 
@@ -12,7 +11,6 @@ TKSileoDescCN_FILES = $(wildcard Hooks/*.xm Sources/*.m)
 TKSileoDescCN_CFLAGS = -fobjc-arc -I./Headers -I./Sources
 TKSileoDescCN_FRAMEWORKS = UIKit Foundation CoreFoundation
 TKSileoDescCN_LIBRARIES = substrate
+TKSileoDescCN_LDFLAGS = -install_name @loader_path/.jbroot/Library/MobileSubstrate/DynamicLibraries/TKSileoDescCN.dylib -dead_strip
 
 include $(THEOS_MAKE_PATH)/tweak.mk
-
-

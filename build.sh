@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 
 if [ "$#" -eq 0 ]; then
-    set -- rootless
+    set -- roothide
 elif [ "$#" -eq 1 ] && [ "$1" = all ]; then
     set -- rootful rootless roothide
 fi
