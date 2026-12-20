@@ -2,9 +2,10 @@
 
 #import <Foundation/Foundation.h>
 
+/// 运行开关。当前无设置面板，默认启用；预留后续面板扩展。
 @interface TKSileoDescCNConfig : NSObject
+
 + (instancetype)tk_sileodesccn_shared;
 - (BOOL)tk_sileodesccn_isEnabled;
-- (id)tk_sileodesccn_valueForKey:(NSString *)key defaultValue:(id)defaultValue;
-- (void)tk_sileodesccn_reload;
+
 @end
