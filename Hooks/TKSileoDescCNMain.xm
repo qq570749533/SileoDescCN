@@ -3,25 +3,38 @@
 #import "TKSileoDescCNTranslator.h"
 #import "TKSileoDescCNPrivate.h"
 
-static NSUInteger tk_sileodesccn_cjkCount(NSString *s) {
-    NSUInteger count = 0;
-    for (NSUInteger i = 0; i < s.length; i++) {
-        unichar c = [s characterAtIndex:i];
-        if (c >= 0x4E00 && c <= 0x9FFF) count++;
-    }
-    return count;
+// 静态复用字符集：setText: 每帧触发，避免反复创建 NSCharacterSet。
+static NSCharacterSet *tk_sileodesccn_wsNewlineSet;
+static NSCharacterSet *tk_sileodesccn_wsSet;
+static NSCharacterSet *tk_sileodesccn_letterSet;
+static NSCharacterSet *tk_sileodesccn_lowerSet;
+static NSCharacterSet *tk_sileodesccn_cjkSet;
+
+static void tk_sileodesccn_initCharSets(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        tk_sileodesccn_wsNewlineSet = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+        tk_sileodesccn_wsSet = [NSCharacterSet whitespaceCharacterSet];
+        tk_sileodesccn_letterSet = [NSCharacterSet letterCharacterSet];
+        tk_sileodesccn_lowerSet = [NSCharacterSet lowercaseLetterCharacterSet];
+        NSMutableCharacterSet *cjk = [NSMutableCharacterSet characterSetWithCharactersInString:@""];
+        [cjk addCharactersInRange:NSMakeRange(0x4E00, 0x9FFF - 0x4E00 + 1)];
+        tk_sileodesccn_cjkSet = cjk;
+    });
 }
 
 /// 保守识别列表描述句：排除作者/版本行、纯标题、已译中文与无意义短词。
 static BOOL tk_sileodesccn_isDescriptionCandidate(NSString *text) {
     if (!text) return NO;
-    NSString *s = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    tk_sileodesccn_initCharSets();
+
+    NSString *s = [text stringByTrimmingCharactersInSet:tk_sileodesccn_wsNewlineSet];
     if (s.length < 12) return NO;
     if ([s containsString:@"•"] || [s containsString:@"·"] || [s containsString:@"|"]) return NO;
-    if ([s rangeOfCharacterFromSet:[NSCharacterSet letterCharacterSet]].location == NSNotFound) return NO;
-    if (tk_sileodesccn_cjkCount(s) > 0) return NO;
+    if ([s rangeOfCharacterFromSet:tk_sileodesccn_letterSet].location == NSNotFound) return NO;
+    if ([s rangeOfCharacterFromSet:tk_sileodesccn_cjkSet].location != NSNotFound) return NO;
 
-    NSArray<NSString *> *words = [s componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    NSArray<NSString *> *words = [s componentsSeparatedByCharactersInSet:tk_sileodesccn_wsSet];
     NSUInteger wordCount = 0;
     for (NSString *word in words) {
         if (word.length > 0) wordCount++;
@@ -29,7 +42,7 @@ static BOOL tk_sileodesccn_isDescriptionCandidate(NSString *text) {
     if (wordCount < 2) return NO;
 
     // 描述句子含小写词；标题多为缩写、驼峰或连字符，不含普通小写短语。
-    if ([s rangeOfCharacterFromSet:[NSCharacterSet lowercaseLetterCharacterSet]].location == NSNotFound) return NO;
+    if ([s rangeOfCharacterFromSet:tk_sileodesccn_lowerSet].location == NSNotFound) return NO;
     return YES;
 }
 

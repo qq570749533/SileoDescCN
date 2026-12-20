@@ -91,8 +91,10 @@
     NSURLSessionDataTask *task = [self.session dataTaskWithURL:url
                                              completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSString *translation = nil;
-        if (data.length > 0 && !error) {
-            translation = [self tk_sileodesccn_parseData:data endpointIndex:index];
+        NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+        BOOL statusOk = (http == nil) || (http.statusCode >= 200 && http.statusCode < 300);
+        if (data.length > 0 && !error && statusOk) {
+            translation = [self tk_sileodesccn_parseData:data endpointIndex:index source:text];
         }
         if (translation.length > 0) {
             completion(translation);
@@ -104,14 +106,18 @@
 }
 
 - (NSArray<NSURL *> *)tk_sileodesccn_endpointsForText:(NSString *)text {
+    static NSArray<NSString *> *templates;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        templates = @[
+            @"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=%@",
+            @"https://api.mymemory.translated.net/get?q=%@&langpair=en|zh-CN",
+            @"https://translate.yandex.net/api/v1/tr.json/translate?srv=android&lang=en-zh&text=%@"
+        ];
+    });
     NSString *encoded = [text stringByAddingPercentEncodingWithAllowedCharacters:
         [NSCharacterSet URLQueryAllowedCharacterSet]];
     NSMutableArray<NSURL *> *urls = [NSMutableArray array];
-    NSArray<NSString *> *templates = @[
-        @"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=%@",
-        @"https://api.mymemory.translated.net/get?q=%@&langpair=en|zh-CN",
-        @"https://translate.yandex.net/api/v1/tr.json/translate?srv=android&lang=en-zh&text=%@"
-    ];
     for (NSString *template in templates) {
         NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:template, encoded]];
         if (url) [urls addObject:url];
@@ -119,7 +125,7 @@
     return urls;
 }
 
-- (nullable NSString *)tk_sileodesccn_parseData:(NSData *)data endpointIndex:(NSUInteger)index {
+- (nullable NSString *)tk_sileodesccn_parseData:(NSData *)data endpointIndex:(NSUInteger)index source:(NSString *)source {
     id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     if (index == 0) {
         // Google gtx: [[[ "译文", "原文", ... ], ...], ...]
@@ -132,7 +138,7 @@
                 [parts addObject:segment.firstObject];
             }
         }
-        return [self tk_sileodesccn_sanitized:[parts componentsJoinedByString:@" "]];
+        return [self tk_sileodesccn_sanitized:[parts componentsJoinedByString:@" "] forSource:source];
     } else if (index == 1) {
         // MyMemory: { "responseData": { "translatedText": "..." }, "responseStatus": 200 }
         if (![json isKindOfClass:[NSDictionary class]]) return nil;
@@ -141,21 +147,22 @@
         NSString *text = response[@"translatedText"];
         if (![text isKindOfClass:[NSString class]]) return nil;
         if ([text hasPrefix:@"MYMEMORY WARNING"]) return nil;
-        return [self tk_sileodesccn_sanitized:text];
+        return [self tk_sileodesccn_sanitized:text forSource:source];
     } else {
         // Yandex: { "code": 200, "text": [ "译文" ] }
         if (![json isKindOfClass:[NSDictionary class]]) return nil;
         NSArray<NSString *> *texts = json[@"text"];
         if (![texts isKindOfClass:[NSArray class]]) return nil;
-        return [self tk_sileodesccn_sanitized:[texts componentsJoinedByString:@" "]];
+        return [self tk_sileodesccn_sanitized:[texts componentsJoinedByString:@" "] forSource:source];
     }
 }
 
-- (nullable NSString *)tk_sileodesccn_sanitized:(NSString *)translation {
+- (nullable NSString *)tk_sileodesccn_sanitized:(NSString *)translation forSource:(NSString *)source {
     NSString *trimmed = [translation stringByTrimmingCharactersInSet:
         [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) return nil;
-    // 译文不应与原文完全相同（纯专有名词不翻）。
+    // 译文与原文相同（纯专有名词/缩写）不回填，避免把原文又写一遍。
+    if (source.length > 0 && [trimmed localizedCaseInsensitiveCompare:source] == NSOrderedSame) return nil;
     return trimmed;
 }
 
