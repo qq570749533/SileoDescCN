@@ -1,0 +1,6 @@
+Package: com.tk.sileodesccn
+Name: Sileo描述汉化
+Version: 0
+Architecture: iphoneos-arm
+Description: 在 Sileo 列表页直接把英文描述翻译为中文，无需进入详情页
+Depends: mobilesubstrate

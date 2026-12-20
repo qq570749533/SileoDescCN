@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "SileoDescCN",
+  "id": "sileodesccn",
+  "display_name": "Sileo描述汉化",
+  "class_prefix": "TKSileoDescCN",
+  "symbol_prefix": "tk_sileodesccn",
+  "package": "com.tk.sileodesccn",
+  "bundle": "org.coolstar.sileo",
+  "sdk_version": "16.5",
+  "minimum_ios": "15.0",
+  "preferences": false,
+  "slider": false,
+  "github_actions": true
+}

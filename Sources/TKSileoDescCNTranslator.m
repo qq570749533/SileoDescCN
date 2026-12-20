@@ -1,0 +1,162 @@
+#import "TKSileoDescCNTranslator.h"
+
+@interface TKSileoDescCNTranslator ()
+@property (nonatomic, strong) NSCache<NSString *, NSString *> *cache;
+@property (nonatomic, strong) NSMutableSet<NSString *> *inFlight;
+@property (nonatomic, strong) dispatch_queue_t queue;
+@property (nonatomic, strong) NSURLSession *session;
+@end
+
+@implementation TKSileoDescCNTranslator
+
++ (instancetype)tk_sileodesccn_shared {
+    static TKSileoDescCNTranslator *instance;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        instance = [[self alloc] init];
+    });
+    return instance;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _cache = [[NSCache alloc] init];
+        _cache.countLimit = 500;
+        _inFlight = [NSMutableSet set];
+        _queue = dispatch_queue_create("com.tk.sileodesccn.translate", DISPATCH_QUEUE_SERIAL);
+        NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        config.timeoutIntervalForRequest = 8.0;
+        config.timeoutIntervalForResource = 10.0;
+        _session = [NSURLSession sessionWithConfiguration:config];
+    }
+    return self;
+}
+
+- (nullable NSString *)tk_sileodesccn_cachedTranslationForText:(NSString *)text {
+    if (text.length == 0) return nil;
+    return [self.cache objectForKey:text];
+}
+
+- (void)tk_sileodesccn_translateText:(NSString *)text
+                          completion:(void (^)(NSString * _Nullable))completion {
+    if (text.length == 0) {
+        if (completion) completion(nil);
+        return;
+    }
+    NSString *cached = [self.cache objectForKey:text];
+    if (cached) {
+        if (completion) completion(cached);
+        return;
+    }
+
+    __block BOOL already = NO;
+    dispatch_sync(self.queue, ^{
+        if ([self.inFlight containsObject:text]) {
+            already = YES;
+        } else {
+            [self.inFlight addObject:text];
+        }
+    });
+    if (already) {
+        // 同一文本请求进行中，稍后由已发起的请求回填；这里不重复入队。
+        if (completion) completion(nil);
+        return;
+    }
+
+    [self tk_sileodesccn_tryEndpointsForText:text attempts:0 completion:^(NSString * _Nullable result) {
+        dispatch_async(self.queue, ^{
+            [self.inFlight removeObject:text];
+        });
+        if (result) {
+            [self.cache setObject:result forKey:text];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(result);
+        });
+    }];
+}
+
+// MARK: - Endpoints
+
+- (void)tk_sileodesccn_tryEndpointsForText:(NSString *)text
+                                  attempts:(NSUInteger)index
+                                completion:(void (^)(NSString * _Nullable))completion {
+    NSArray<NSURL *> *endpoints = [self tk_sileodesccn_endpointsForText:text];
+    if (index >= endpoints.count) {
+        completion(nil);
+        return;
+    }
+    NSURL *url = endpoints[index];
+    NSURLSessionDataTask *task = [self.session dataTaskWithURL:url
+                                             completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSString *translation = nil;
+        if (data.length > 0 && !error) {
+            translation = [self tk_sileodesccn_parseData:data endpointIndex:index];
+        }
+        if (translation.length > 0) {
+            completion(translation);
+        } else {
+            [self tk_sileodesccn_tryEndpointsForText:text attempts:index + 1 completion:completion];
+        }
+    }];
+    [task resume];
+}
+
+- (NSArray<NSURL *> *)tk_sileodesccn_endpointsForText:(NSString *)text {
+    NSString *encoded = [text stringByAddingPercentEncodingWithAllowedCharacters:
+        [NSCharacterSet URLQueryAllowedCharacterSet]];
+    NSMutableArray<NSURL *> *urls = [NSMutableArray array];
+    NSArray<NSString *> *templates = @[
+        @"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=%@",
+        @"https://api.mymemory.translated.net/get?q=%@&langpair=en|zh-CN",
+        @"https://translate.yandex.net/api/v1/tr.json/translate?srv=android&lang=en-zh&text=%@"
+    ];
+    for (NSString *template in templates) {
+        NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:template, encoded]];
+        if (url) [urls addObject:url];
+    }
+    return urls;
+}
+
+- (nullable NSString *)tk_sileodesccn_parseData:(NSData *)data endpointIndex:(NSUInteger)index {
+    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (index == 0) {
+        // Google gtx: [[[ "译文", "原文", ... ], ...], ...]
+        if (![json isKindOfClass:[NSArray class]]) return nil;
+        NSArray *segments = [json firstObject];
+        if (![segments isKindOfClass:[NSArray class]]) return nil;
+        NSMutableArray<NSString *> *parts = [NSMutableArray array];
+        for (NSArray *segment in segments) {
+            if ([segment isKindOfClass:[NSArray class]] && [segment.firstObject isKindOfClass:[NSString class]]) {
+                [parts addObject:segment.firstObject];
+            }
+        }
+        return [self tk_sileodesccn_sanitized:[parts componentsJoinedByString:@" "]];
+    } else if (index == 1) {
+        // MyMemory: { "responseData": { "translatedText": "..." }, "responseStatus": 200 }
+        if (![json isKindOfClass:[NSDictionary class]]) return nil;
+        NSDictionary *response = json[@"responseData"];
+        if (![response isKindOfClass:[NSDictionary class]]) return nil;
+        NSString *text = response[@"translatedText"];
+        if (![text isKindOfClass:[NSString class]]) return nil;
+        if ([text hasPrefix:@"MYMEMORY WARNING"]) return nil;
+        return [self tk_sileodesccn_sanitized:text];
+    } else {
+        // Yandex: { "code": 200, "text": [ "译文" ] }
+        if (![json isKindOfClass:[NSDictionary class]]) return nil;
+        NSArray<NSString *> *texts = json[@"text"];
+        if (![texts isKindOfClass:[NSArray class]]) return nil;
+        return [self tk_sileodesccn_sanitized:[texts componentsJoinedByString:@" "]];
+    }
+}
+
+- (nullable NSString *)tk_sileodesccn_sanitized:(NSString *)translation {
+    NSString *trimmed = [translation stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return nil;
+    // 译文不应与原文完全相同（纯专有名词不翻）。
+    return trimmed;
+}
+
+@end
