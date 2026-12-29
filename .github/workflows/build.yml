@@ -64,7 +64,7 @@ jobs:
       - name: 组装 staging 并重签
         run: |
           set -euo pipefail
-          DYLIB=$(find .theos/obj -name 'TKSileoDescCN.dylib' | head -1)
+          DYLIB=$(find .theos/obj -name 'TKSileoDescCN.dylib' -not -path '*.dSYM/*' | head -1)
           [ -n "$DYLIB" ]
           echo "DYLIB=$DYLIB"
           lipo -info "$DYLIB"
@@ -93,10 +93,15 @@ jobs:
           assert members['debian-binary'].strip()==b'2.0'
           ctl=tarfile.open(fileobj=io.BytesIO(members['control.tar.xz'])).extractfile('./control').read().decode()
           print(ctl)
-          assert 'Version: 1.1-2' in ctl and 'iphoneos-arm64e' in ctl
+          assert 'Version: 1.1-3' in ctl and 'iphoneos-arm64e' in ctl
           names=tarfile.open(fileobj=io.BytesIO(members['data.tar.xz'])).getnames()
           print(names)
           assert any(n.endswith('TKSileoDescCN.dylib') for n in names)
+          import struct
+          dt=tarfile.open(fileobj=io.BytesIO(members['data.tar.xz']))
+          dylib=[m for m in dt.getmembers() if m.name.endswith('TKSileoDescCN.dylib')][0]
+          head=dt.extractfile(dylib).read(16)
+          assert head[:4]==bytes.fromhex('cffaedfe') and struct.unpack('<I',head[12:16])[0]==6, 'not a real dylib (filetype!=6)'
           assert any(n.endswith('TKSileoDescCN.plist') for n in names)
           assert not any('var/jb' in n for n in names)
           print('deb OK')
