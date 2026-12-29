@@ -115,8 +115,15 @@
             @"https://translate.yandex.net/api/v1/tr.json/translate?srv=android&lang=en-zh&text=%@"
         ];
     });
-    NSString *encoded = [text stringByAddingPercentEncodingWithAllowedCharacters:
-        [NSCharacterSet URLQueryAllowedCharacterSet]];
+    // URLQueryAllowedCharacterSet 放行 & = +，文本里的这些字符会截断/改写查询参数
+    // （+ 还会被服务端解成空格）。查询值只放行 RFC 3986 unreserved，其余全转义。
+    static NSCharacterSet *queryValueAllowed;
+    static dispatch_once_t queryOnce;
+    dispatch_once(&queryOnce, ^{
+        queryValueAllowed = [NSCharacterSet characterSetWithCharactersInString:
+            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+    });
+    NSString *encoded = [text stringByAddingPercentEncodingWithAllowedCharacters:queryValueAllowed];
     NSMutableArray<NSURL *> *urls = [NSMutableArray array];
     for (NSString *template in templates) {
         NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:template, encoded]];
