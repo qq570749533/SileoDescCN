@@ -1,9 +1,9 @@
 Package: com.tk.sileodesccn
 Name: Sileo描述汉化
-Version: 1.1-2
+Version: 1.1-1
 Architecture: iphoneos-arm64e
 Section: Tweaks
 Author: 一个人的冬季
 Maintainer: 一个人的冬季
 Depends: mobilesubstrate, firmware (>= 15.0)
-Description: 在 Sileo 列表页直接把英文描述翻译为中文，无需进入详情页（描述文本会发送至 Google/MyMemory/Yandex 翻译服务）
+Description: 在 Sileo 列表页直接把英文描述翻译为中文，无需进入详情页

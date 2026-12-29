@@ -1,49 +1,71 @@
 #import <UIKit/UIKit.h>
+#import "TKSileoDescCNConfig.h"
 #import "TKSileoDescCNTranslator.h"
 #import "TKSileoDescCNPrivate.h"
 
-/// 保守识别列表描述句：排除作者/版本行、纯标题、已译中文与无意义短词。
-/// 单遍扫描、无分配：长度快筛后逐字判定 CJK/分隔符/小写/词数。
-static BOOL tk_sileodesccn_isDescriptionCandidate(NSString *text) {
-    NSUInteger len = text.length;
-    if (len < 12 || len > 500) return NO;
-    BOOL hasLetter = NO, hasLower = NO, inWord = NO;
-    NSUInteger wordCount = 0;
-    for (NSUInteger i = 0; i < len; i++) {
-        unichar c = [text characterAtIndex:i];
-        if (c >= 0x4E00 && c <= 0x9FFF) return NO;              // 已译中文
-        if (c == 0x2022 || c == 0x00B7 || c == '|') return NO;  // 作者/版本行分隔符
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { inWord = NO; continue; }
-        if (!inWord) { inWord = YES; wordCount++; }
-        if (c >= 'a' && c <= 'z') { hasLetter = YES; hasLower = YES; }
-        else if ((c >= 'A' && c <= 'Z') || c >= 0x00C0) hasLetter = YES;
-    }
-    return hasLetter && hasLower && wordCount >= 2;
+// 静态复用字符集：setText: 每帧触发，避免反复创建 NSCharacterSet。
+static NSCharacterSet *tk_sileodesccn_wsNewlineSet;
+static NSCharacterSet *tk_sileodesccn_wsSet;
+static NSCharacterSet *tk_sileodesccn_letterSet;
+static NSCharacterSet *tk_sileodesccn_lowerSet;
+static NSCharacterSet *tk_sileodesccn_cjkSet;
+
+static void tk_sileodesccn_initCharSets(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        tk_sileodesccn_wsNewlineSet = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+        tk_sileodesccn_wsSet = [NSCharacterSet whitespaceCharacterSet];
+        tk_sileodesccn_letterSet = [NSCharacterSet letterCharacterSet];
+        tk_sileodesccn_lowerSet = [NSCharacterSet lowercaseLetterCharacterSet];
+        NSMutableCharacterSet *cjk = [NSMutableCharacterSet characterSetWithCharactersInString:@""];
+        [cjk addCharactersInRange:NSMakeRange(0x4E00, 0x9FFF - 0x4E00 + 1)];
+        tk_sileodesccn_cjkSet = cjk;
+    });
 }
 
-static BOOL tk_sileodesccn_applying = NO;
+/// 保守识别列表描述句：排除作者/版本行、纯标题、已译中文与无意义短词。
+static BOOL tk_sileodesccn_isDescriptionCandidate(NSString *text) {
+    if (!text) return NO;
+    tk_sileodesccn_initCharSets();
+
+    NSString *s = [text stringByTrimmingCharactersInSet:tk_sileodesccn_wsNewlineSet];
+    if (s.length < 12) return NO;
+    if ([s containsString:@"•"] || [s containsString:@"·"] || [s containsString:@"|"]) return NO;
+    if ([s rangeOfCharacterFromSet:tk_sileodesccn_letterSet].location == NSNotFound) return NO;
+    if ([s rangeOfCharacterFromSet:tk_sileodesccn_cjkSet].location != NSNotFound) return NO;
+
+    NSArray<NSString *> *words = [s componentsSeparatedByCharactersInSet:tk_sileodesccn_wsSet];
+    NSUInteger wordCount = 0;
+    for (NSString *word in words) {
+        if (word.length > 0) wordCount++;
+    }
+    if (wordCount < 2) return NO;
+
+    // 描述句子含小写词；标题多为缩写、驼峰或连字符，不含普通小写短语。
+    if ([s rangeOfCharacterFromSet:tk_sileodesccn_lowerSet].location == NSNotFound) return NO;
+    return YES;
+}
 
 %hook UILabel
 
 - (void)setText:(NSString *)text {
     %orig;
-    if (tk_sileodesccn_applying) return;  // 译文回填的重入，不再跑判定
+
+    if (![[TKSileoDescCNConfig tk_sileodesccn_shared] tk_sileodesccn_isEnabled]) {
+        return;
+    }
 
     NSString *source = self.text;
-    if (source.length < 12 || source.length > 500) return;
+    if (!tk_sileodesccn_isDescriptionCandidate(source)) {
+        return;
+    }
 
-    // 缓存查询前置于候选判定：命中直接回填，未命中才付扫描成本
     TKSileoDescCNTranslator *translator = [TKSileoDescCNTranslator tk_sileodesccn_shared];
     NSString *cached = [translator tk_sileodesccn_cachedTranslationForText:source];
     if (cached) {
         if (![cached isEqualToString:source]) {
-            tk_sileodesccn_applying = YES;
             self.text = cached;
-            tk_sileodesccn_applying = NO;
         }
-        return;
-    }
-    if (!tk_sileodesccn_isDescriptionCandidate(source)) {
         return;
     }
 
@@ -54,9 +76,7 @@ static BOOL tk_sileodesccn_applying = NO;
         if (!label) return;
         // Cell 复用期间若文本已被换成别的内容，不回填，避免错配。
         if ([label.text isEqualToString:source]) {
-            tk_sileodesccn_applying = YES;
             label.text = translation;
-            tk_sileodesccn_applying = NO;
         }
     }];
 }
@@ -65,6 +85,7 @@ static BOOL tk_sileodesccn_applying = NO;
 
 %ctor {
     @autoreleasepool {
+        [TKSileoDescCNConfig tk_sileodesccn_shared];
         [TKSileoDescCNTranslator tk_sileodesccn_shared];
     }
 }
