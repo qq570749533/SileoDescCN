@@ -1,4 +1,16 @@
-# SileoDescCN
+# Sileo描述汉化
+
+Sileo描述汉化：Sileo 列表页直接汉化英文插件描述（thin arm64e / RootHide）
+
+## 基本信息
+
+- 包名：`com.tk.sileodesccn`
+- 当前版本：`1.1-3`
+- 架构：`iphoneos-arm64e`
+- 依赖：`mobilesubstrate, firmware (>= 15.0)`
+- 构建：GitHub Actions，Intel 免 brew（macos-15-intel）
+
+## 详细说明
 
 在 Sileo 列表页直接把英文插件描述翻译为简体中文，无需进入详情页。
 
